@@ -1,18 +1,10 @@
 import "./style.css";
+import { firebaseConfig } from "./firebase-config.js";
 import {initializeApp} from "firebase/app";
 import {getAuth,onAuthStateChanged,createUserWithEmailAndPassword,signInWithEmailAndPassword,sendEmailVerification,sendPasswordResetEmail,signOut,updateProfile} from "firebase/auth";
 import {getFirestore,doc,setDoc,getDoc,collection,query,where,onSnapshot,orderBy,limit,serverTimestamp} from "firebase/firestore";
 import {Room,RoomEvent,Track,createLocalTracks} from "livekit-client";
 
-const firebaseConfig={
- apiKey:import.meta.env.VITE_FIREBASE_API_KEY,
- authDomain:"streamforge-7c6ee.firebaseapp.com",
- projectId:"streamforge-7c6ee",
- storageBucket:"streamforge-7c6ee.firebasestorage.app",
- messagingSenderId:"656889789403",
- appId:"1:656889789403:web:c5d1b1cd23623883d105fe",
- measurementId:"G-0KV2T2RD4R"
-};
 const app=document.querySelector("#app");
 let auth,db,user=null,profile=null,room=null,localTracks=[],unsubscribeStreams=null,activeStream=null,studioRole="host",mediaPreviewUrl=null;
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -39,4 +31,4 @@ const p=new URLSearchParams(location.search);if(p.get("join")){try{studioRole=p.
 }
 async function watchView(roomId){if(!user)return authView("login");shell(`<main class="watch-page"><div class="eyebrow">STREAMFORGE · EN DIRECTO</div><h1 id="watchTitle">Conectando…</h1><div class="stage watch-stage" id="stage"><div class="stage-empty">Conectando al directo…</div></div><p id="notice" class="notice"></p><button class="btn subtle" data-page="home">Volver a explorar</button></main>`);try{const data=await api("/api/token",{room:roomId,role:"viewer",identity:profile?.displayName||user.email});document.querySelector("#watchTitle").textContent=data.stream.title+" · "+data.stream.ownerName;room=new Room({adaptiveStream:true,dynacast:true});room.on(RoomEvent.TrackSubscribed,(track,pub,p)=>{if(track.kind===Track.Kind.Video){const v=track.attach();v.className="video-tile";v.autoplay=true;v.playsInline=true;const w=document.createElement("div");w.className="video-wrap";w.append(v);document.querySelector("#stage .stage-empty")?.remove();document.querySelector("#stage").append(w);}});await room.connect(data.url,data.token);}catch(e){notice(e.message,true);}}
 document.addEventListener("click",async e=>{const page=e.target.closest("[data-page]")?.dataset.page;if(page){e.preventDefault();if(page==="home")homeView();else if(page==="login"||page==="register")authView(page);else if(page==="studio")studioView();else if(page==="channel")await channelView();return;}const watch=e.target.closest("[data-watch]")?.dataset.watch;if(watch){await watchView(watch);return;}if(e.target.id==="logout"){if(room)await room.disconnect();await signOut(auth);}});
-try{if(!firebaseConfig.apiKey)throw Error("Falta VITE_FIREBASE_API_KEY en las variables de entorno de Render.");const firebase=initializeApp(firebaseConfig);auth=getAuth(firebase);db=getFirestore(firebase);onAuthStateChanged(auth,async current=>{user=current;if(current){try{const snap=await getDoc(doc(db,"users",current.uid));profile=snap.exists()?snap.data():{displayName:current.displayName||current.email};}catch{profile={displayName:current.displayName||current.email};}}homeView();});}catch(e){app.innerHTML=`<main class="auth-layout"><section class="auth-card"><h1>Streamforge necesita configuración</h1><p>${esc(e.message)}</p><p>Añade la variable VITE_FIREBASE_API_KEY en Render y vuelve a desplegar.</p></section></main>`;}
+try{if(!firebaseConfig.apiKey)throw Error("Falta VITE_FIREBASE_API_KEY en las variables de entorno de Render.");const firebase=initializeApp(firebaseConfig);auth=getAuth(firebase);db=getFirestore(firebase);onAuthStateChanged(auth,async current=>{user=current;if(current){try{const snap=await getDoc(doc(db,"users",current.uid));profile=snap.exists()?snap.data():{displayName:current.displayName||current.email};}catch{profile={displayName:current.displayName||current.email};}}const params=new URLSearchParams(location.search);if(params.get("join"))studioView();else homeView();});}catch(e){app.innerHTML=`<main class="auth-layout"><section class="auth-card"><h1>Streamforge necesita configuración</h1><p>${esc(e.message)}</p><p>Añade la variable VITE_FIREBASE_API_KEY en Render y vuelve a desplegar.</p></section></main>`;}
