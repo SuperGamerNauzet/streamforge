@@ -1,0 +1,19 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Public channel profiles; only the owner may edit their own profile.
+    match /users/{userId} {
+      allow read: if true;
+      allow create: if request.auth != null && request.auth.uid == userId;
+      allow update: if request.auth != null && request.auth.uid == userId
+        && request.resource.data.uid == resource.data.uid;
+      allow delete: if false;
+    }
+
+    // Stream metadata is public to browse. Writes are performed by the trusted server.
+    match /streams/{streamId} {
+      allow read: if true;
+      allow write: if false;
+    }
+  }
+}
