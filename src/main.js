@@ -1,183 +1,42 @@
 import "./style.css";
-import {
-  Room, RoomEvent, Track, createLocalTracks
-} from "livekit-client";
+import {initializeApp} from "firebase/app";
+import {getAuth,onAuthStateChanged,createUserWithEmailAndPassword,signInWithEmailAndPassword,sendEmailVerification,sendPasswordResetEmail,signOut,updateProfile} from "firebase/auth";
+import {getFirestore,doc,setDoc,getDoc,collection,query,where,onSnapshot,orderBy,limit,serverTimestamp} from "firebase/firestore";
+import {Room,RoomEvent,Track,createLocalTracks} from "livekit-client";
 
-const app = document.querySelector("#app");
-let room = null;
-let localTracks = [];
-let role = "host";
-let roomName = "";
-
-app.innerHTML = `
-  <div class="shell">
-    <header class="topbar">
-      <a class="brand" href="#"><span class="brand-mark">S</span> STREAMFORGE</a>
-      <div class="top-status"><span class="pulse"></span> ESTUDIO EN VIVO</div>
-      <div class="avatar">SF</div>
-    </header>
-    <main>
-      <section class="hero">
-        <div>
-          <div class="eyebrow">TU ESCENARIO. TUS REGLAS.</div>
-          <h1>Tu directo,<br><span>sin límites.</span></h1>
-          <p>Invita a otras personas, mezcla sus cámaras y controla tu emisión desde un solo estudio.</p>
-        </div>
-        <div class="hero-orb"><div class="orb-inner">SF</div></div>
-      </section>
-
-      <section class="setup panel">
-        <div class="section-head">
-          <div><div class="eyebrow">CENTRO DE CONTROL</div><h2>Entrar al estudio</h2></div>
-          <span class="tag">BETA · 0.1</span>
-        </div>
-        <div class="form-grid">
-          <label>Nombre de la sala<input id="room" value="mi-primer-directo" maxlength="64"></label>
-          <label>Tu nombre<input id="identity" value="Streamer" maxlength="40"></label>
-          <label>Modo<select id="role"><option value="host">Streamer / Director</option><option value="guest">Invitado</option><option value="viewer">Espectador</option></select></label>
-        </div>
-        <div class="actions">
-          <button class="primary" id="join">Entrar al estudio <span>↗</span></button>
-          <button class="secondary" id="copyInvite">Copiar enlace de invitado</button>
-        </div>
-        <p class="hint" id="status">Conecta una sala para empezar. El servidor multimedia debe estar iniciado.</p>
-      </section>
-
-      <section class="studio panel">
-        <div class="section-head">
-          <div><div class="eyebrow">REALIZACIÓN</div><h2>Monitor de fuentes</h2></div>
-          <div class="live-pill"><span></span> PREVIEW</div>
-        </div>
-        <div class="stage" id="stage">
-          <div class="stage-empty"><div class="play-icon">▶</div><strong>Tu escenario aparecerá aquí</strong><small>Conecta cámaras o invitados para empezar</small></div>
-        </div>
-        <div class="studio-bottom">
-          <div><strong>Fuentes conectadas</strong><small id="sourceCount">0 fuentes</small></div>
-          <div class="source-list" id="sources"><span class="empty-source">Esperando fuentes…</span></div>
-        </div>
-      </section>
-
-      <section class="tools-grid">
-        <article class="panel tool-card">
-          <div class="tool-icon">♫</div><div class="eyebrow">MEZCLADOR</div><h3>Control de audio</h3>
-          <p>La base para controlar por separado el volumen de cada participante.</p>
-          <div class="mixer-placeholder"><span>MICRÓFONO</span><div class="meter"><i></i></div><b>—</b></div>
-          <div class="mixer-placeholder"><span>INVITADOS</span><div class="meter"><i class="short"></i></div><b>—</b></div>
-        </article>
-        <article class="panel tool-card">
-          <div class="tool-icon">▦</div><div class="eyebrow">REALIZACIÓN</div><h3>Escenas</h3>
-          <p>Prepara distintas composiciones y cambia entre ellas durante el directo.</p>
-          <div class="scene-row"><span class="scene active">01 · Principal</span><span class="scene">02 · Entrevista</span><span class="scene">＋</span></div>
-        </article>
-        <article class="panel tool-card">
-          <div class="tool-icon">⇧</div><div class="eyebrow">INVITACIONES</div><h3>Trae a alguien</h3>
-          <p>Comparte el enlace de sala para que tus invitados conecten sus dispositivos.</p>
-          <button class="secondary full" id="copyInvite2">Copiar enlace</button>
-        </article>
-      </section>
-      <footer>STREAMFORGE <span>Construyendo una nueva forma de emitir.</span></footer>
-    </main>
-  </div>
-`;
-
-const $ = (id) => document.getElementById(id);
-const setStatus = (message, error = false) => {
-  $("status").textContent = message;
-  $("status").className = error ? "hint error" : "hint";
+const firebaseConfig={
+ apiKey:import.meta.env.VITE_FIREBASE_API_KEY,
+ authDomain:"streamforge-7c6ee.firebaseapp.com",
+ projectId:"streamforge-7c6ee",
+ storageBucket:"streamforge-7c6ee.firebasestorage.app",
+ messagingSenderId:"656889789403",
+ appId:"1:656889789403:web:c5d1b1cd23623883d105fe",
+ measurementId:"G-0KV2T2RD4R"
 };
-
-function inviteUrl() {
-  const room = $("room").value.trim();
-  const url = new URL(location.href);
-  url.searchParams.set("room", room);
-  url.searchParams.set("role", "guest");
-  return url.toString();
+const app=document.querySelector("#app");
+let auth,db,user=null,profile=null,room=null,localTracks=[],unsubscribeStreams=null,activeStream=null,studioRole="host",mediaPreviewUrl=null;
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const initials=s=>(s||"SF").trim().slice(0,2).toUpperCase();
+const authHeader=async()=>({Authorization:"Bearer "+await user.getIdToken(),"Content-Type":"application/json"});
+async function api(path,body){const r=await fetch(path,{method:"POST",headers:await authHeader(),body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||"Error del servidor");return d;}
+function notice(msg,error=false){const n=document.querySelector("#notice");if(n){n.textContent=msg;n.className="notice"+(error?" error":"");}}
+function shell(content){app.innerHTML=`<div class="app-shell"><header class="nav"><a class="brand" href="#" data-page="home"><span class="brand-icon">S</span> STREAMFORGE</a><nav><a href="#" data-page="home">Explorar</a><a href="#" data-page="studio">Estudio</a>${user?'<a href="#" data-page="channel">Mi canal</a>':''}</nav><div class="nav-user">${user?'<span class="user-name">'+esc(profile?.displayName||user.displayName||user.email)+'</span><button class="btn subtle" id="logout">Cerrar sesión</button>':'<button class="btn subtle" data-page="login">Iniciar sesión</button><button class="btn primary" data-page="register">Crear cuenta</button>'}</div></header>${content}<footer>STREAMFORGE <span>Tu escenario. Tus reglas.</span></footer></div>`;}
+function authView(mode){const reg=mode==="register";shell(`<main class="auth-layout"><section class="auth-card"><div class="eyebrow">ÚNETE A STREAMFORGE</div><h1>${reg?"Crea tu canal.":"Qué bueno verte."}</h1><p>${reg?"Una cuenta para emitir, invitar y compartir tus directos.":"Entra para continuar a tu plataforma de streaming."}</p><form id="auth-form">${reg?'<label>Nombre del canal<input id="displayName" maxlength="32" required placeholder="Tu nombre público"></label>':''}<label>Correo electrónico<input id="email" type="email" required autocomplete="email"></label><label>Contraseña<input id="password" type="password" required minlength="6" autocomplete="${reg?"new-password":"current-password"}"></label><button class="btn primary wide" type="submit">${reg?"Crear cuenta":"Iniciar sesión"}</button></form><p id="notice" class="notice"></p><div class="auth-links">${reg?'¿Ya tienes cuenta? <a href="#" data-page="login">Inicia sesión</a>':'¿Aún no tienes cuenta? <a href="#" data-page="register">Regístrate</a><br><a href="#" id="reset">He olvidado mi contraseña</a>'}</div></section><div class="auth-art"><div class="art-glow">SF</div><h2>Tu comunidad<br><span>en directo.</span></h2></div></main>`);document.querySelector("#auth-form").onsubmit=async e=>{e.preventDefault();const email=document.querySelector("#email").value.trim(),password=document.querySelector("#password").value;try{if(reg){const name=document.querySelector("#displayName").value.trim();const cred=await createUserWithEmailAndPassword(auth,email,password);await updateProfile(cred.user,{displayName:name});await sendEmailVerification(cred.user);await setDoc(doc(db,"users",cred.user.uid),{uid:cred.user.uid,displayName:name,email,createdAt:serverTimestamp(),followers:0});notice("Cuenta creada. Te hemos enviado un correo para verificar tu dirección. Revisa también spam.");}else{await signInWithEmailAndPassword(auth,email,password);}}catch(err){notice(friendly(err),true);}};document.querySelector("#reset")?.addEventListener("click",async e=>{e.preventDefault();const email=document.querySelector("#email").value.trim();if(!email)return notice("Escribe tu correo arriba y vuelve a pulsar.",true);try{await sendPasswordResetEmail(auth,email);notice("Te hemos enviado un enlace para restablecer la contraseña.");}catch(err){notice(friendly(err),true);}});}
+function friendly(e){return ({ "auth/email-already-in-use":"Ese correo ya tiene una cuenta.","auth/invalid-email":"El correo no es válido.","auth/weak-password":"La contraseña debe tener al menos 6 caracteres.","auth/invalid-credential":"Correo o contraseña incorrectos.","auth/too-many-requests":"Demasiados intentos. Prueba más tarde."})[e.code]||e.message;}
+function homeView(){shell(`<main><section class="hero"><div><div class="eyebrow">TU ESCENARIO. TUS REGLAS.</div><h1>Los directos<br><span>empiezan aquí.</span></h1><p>Descubre canales, comparte momentos e invita a tu comunidad a participar en tus emisiones.</p><div class="hero-actions"><button class="btn primary" data-page="studio">Empezar a emitir ↗</button><button class="btn subtle" data-page="register">Crear mi canal</button></div></div><div class="hero-orb"><div>SF</div></div></section><section class="section"><div class="section-title"><div><div class="eyebrow">AHORA MISMO</div><h2>Directos en vivo</h2></div><span class="live-label">● EN DIRECTO</span></div><div id="streams" class="stream-grid"><div class="empty-card">Buscando emisiones en directo…</div></div></section><section class="feature-strip"><div><b>01</b><h3>Emite desde el navegador</h3><p>Conecta cámara, micrófono y pantalla.</p></div><div><b>02</b><h3>Invita a tu gente</h3><p>Comparte un enlace para sumar invitados.</p></div><div><b>03</b><h3>Tu propio canal</h3><p>Un espacio para tus emisiones y tu comunidad.</p></div></section></main>`);watchStreams();}
+function watchStreams(){if(unsubscribeStreams)unsubscribeStreams();const target=document.querySelector("#streams");try{unsubscribeStreams=onSnapshot(query(collection(db,"streams"),where("live","==",true),orderBy("createdAt","desc"),limit(24)),snap=>{if(!snap.size){target.innerHTML='<div class="empty-card">Todavía no hay directos. ¡Puedes ser el primero en emitir!</div>';return;}target.innerHTML=snap.docs.map(d=>{const s=d.data();return `<article class="stream-card"><div class="stream-thumb"><span>● EN DIRECTO</span><strong>SF</strong></div><div class="stream-info"><div class="avatar">${esc(initials(s.ownerName))}</div><div><h3>${esc(s.title)}</h3><p>${esc(s.ownerName)} · ${esc(s.category)}</p></div></div><button class="btn primary wide" data-watch="${esc(s.room)}">Ver directo</button></article>`;}).join("");});}catch(e){target.innerHTML='<div class="empty-card">No se pudieron cargar los directos. Comprueba las reglas de Firestore.</div>';}}
+async function channelView(){if(!user)return authView("login");const ref=doc(db,"users",user.uid),snap=await getDoc(ref);profile=snap.exists()?snap.data():{displayName:user.displayName||user.email};shell(`<main class="channel-page"><section class="channel-banner"><div class="avatar huge">${esc(initials(profile.displayName))}</div><div><div class="eyebrow">TU ESPACIO EN STREAMFORGE</div><h1>${esc(profile.displayName||"Mi canal")}</h1><p>${esc(user.email)} · ${user.emailVerified?"Correo verificado":"Correo pendiente de verificar"}</p></div><button class="btn primary" data-page="studio">Ir al estudio ↗</button></section><section class="section"><h2>Tu canal</h2><div class="feature-strip"><div><b>CANAL</b><h3>${esc(profile.displayName||"Mi canal")}</h3><p>Tu identidad pública en Streamforge.</p></div><div><b>SEGUIDORES</b><h3>${Number(profile.followers||0)}</h3><p>La comunidad que sigue tu canal.</p></div><div><b>ESTADO</b><h3>${user.emailVerified?"Verificado":"Pendiente"}</h3><p>${user.emailVerified?"Tu correo está verificado.":"Verifica el correo para empezar a emitir."}</p>${user.emailVerified?"":'<button class="btn subtle" id="resend">Reenviar verificación</button>'}</div></div></section></main>`);document.querySelector("#resend")?.addEventListener("click",async()=>{await sendEmailVerification(user);notice("Correo de verificación enviado.");});}
+function studioView(){if(!user)return authView("login");shell(`<main class="studio-page"><section class="studio-heading"><div><div class="eyebrow">CONTROL DE EMISIÓN</div><h1>Tu estudio.</h1><p>Prepara tu directo, conecta invitados y controla tus fuentes.</p></div><span class="tag">LIVEKIT · WEBRTC</span></section><section class="panel setup-panel"><div class="section-title"><div><div class="eyebrow">NUEVA EMISIÓN</div><h2>Configura tu directo</h2></div></div><div class="form-grid"><label>Título del directo<input id="streamTitle" maxlength="80" placeholder="¿Qué vamos a ver hoy?"></label><label>Categoría<input id="streamCategory" maxlength="40" value="General"></label></div><div class="actions"><button class="btn primary" id="startStream">Iniciar directo</button><button class="btn subtle" id="endStream" disabled>Finalizar directo</button></div><p id="notice" class="notice">${user.emailVerified?"Prepara tu emisión.":"Verifica tu correo para poder emitir."}</p></section><section class="panel studio-panel"><div class="section-title"><div><div class="eyebrow">REALIZACIÓN</div><h2>Monitor de fuentes</h2></div><span class="live-label" id="studioState">● SIN CONECTAR</span></div><div class="stage" id="stage"><div class="stage-empty">Conecta tu directo para ver las fuentes.</div></div><div class="studio-controls"><button class="btn subtle" id="toggleCam" disabled>Cámara</button><button class="btn subtle" id="toggleMic" disabled>Micrófono</button><button class="btn subtle" id="shareScreen" disabled>Compartir pantalla</button><button class="btn subtle" id="copyGuest" disabled>Copiar invitación</button><label class="btn subtle upload-btn">Añadir vídeo/audio<input id="mediaFile" type="file" accept="video/*,audio/*" hidden></label></div><div class="source-area"><h3>Participantes y volumen</h3><div id="participants" class="participant-list">Esperando fuentes…</div><div id="mediaArea"></div></div></section><section class="feature-strip"><div><b>INVITADOS</b><h3>Invitación privada</h3><p>Comparte el enlace de invitado cuando la emisión esté activa.</p></div><div><b>ESCENAS</b><h3>Composición</h3><p>Vista de fuentes en cuadrícula para el directo.</p></div><div><b>FUENTES</b><h3>Medios locales</h3><p>Previsualiza vídeos y audio desde tu dispositivo.</p></div></section></main>`);setupStudio();}
+async function setupStudio(){const $=id=>document.getElementById(id);let cam=true,mic=true;const setState=t=>$("studioState").textContent=t;const attach=(track,label)=>{if(track.kind!==Track.Kind.Video)return;const video=track.attach();video.className="video-tile";video.autoplay=true;video.playsInline=true;const wrap=document.createElement("div");wrap.className="video-wrap";wrap.append(video);const cap=document.createElement("span");cap.className="video-label";cap.textContent=label;wrap.append(cap);$("stage").querySelector(".stage-empty")?.remove();$("stage").append(wrap);};const render=()=>{if(!room)return;const ps=[room.localParticipant,...room.remoteParticipants.values()];$("participants").innerHTML=ps.map(p=>`<div class="participant"><span>${esc(p.name||p.identity)}</span><input aria-label="Volumen ${esc(p.identity)}" type="range" min="0" max="100" value="100"><small>100%</small></div>`).join("")||"Sin participantes";};async function connect(roomId,role){const data=await api("/api/token",{room:roomId,role,identity:profile?.displayName||user.displayName||user.email});room=new Room({adaptiveStream:true,dynacast:true});room.on(RoomEvent.TrackSubscribed,(track,pub,p)=>{attach(track,p.name||p.identity);render();});room.on(RoomEvent.TrackUnsubscribed,t=>{t.detach().forEach(el=>el.remove());render();});room.on(RoomEvent.ParticipantConnected,render);room.on(RoomEvent.ParticipantDisconnected,render);room.on(RoomEvent.Disconnected,()=>setState("● DESCONECTADO"));await room.connect(data.url,data.token);if(role!=="viewer"){localTracks=await createLocalTracks({audio:true,video:true});for(const t of localTracks){await room.localParticipant.publishTrack(t);attach(t,user.displayName||"Tú");}}render();setState("● CONECTADO");["toggleCam","toggleMic","shareScreen"].forEach(id=>$(id).disabled=false);}
+$("startStream").onclick=async()=>{try{if(!user.emailVerified)throw Error("Verifica tu correo electrónico antes de emitir.");$("startStream").disabled=true;const started=await api("/api/stream/start",{title:$("streamTitle").value,category:$("streamCategory").value,displayName:profile?.displayName||user.displayName});activeStream=started.room;studioRole="host";await connect(activeStream,"host");$("endStream").disabled=false;$("copyGuest").disabled=false;notice("¡Estás en directo! Comparte la invitación con tus invitados.");}catch(e){notice(e.message,true);$("startStream").disabled=false;}};
+$("endStream").onclick=async()=>{try{if(room){await room.disconnect();room=null;}for(const t of localTracks)t.stop();localTracks=[];await api("/api/stream/stop",{room:activeStream});activeStream=null;setState("● FINALIZADO");$("endStream").disabled=true;$("startStream").disabled=false;$("copyGuest").disabled=true;$("stage").innerHTML='<div class="stage-empty">Directo finalizado.</div>';render();notice("El directo ha terminado.");}catch(e){notice(e.message,true);}};
+$("toggleCam").onclick=async()=>{cam=!cam;await room.localParticipant.setCameraEnabled(cam);$("toggleCam").textContent=cam?"Cámara":"Activar cámara";};
+$("toggleMic").onclick=async()=>{mic=!mic;await room.localParticipant.setMicrophoneEnabled(mic);$("toggleMic").textContent=mic?"Micrófono":"Activar micrófono";};
+$("shareScreen").onclick=async()=>{try{await room.localParticipant.setScreenShareEnabled(true);}catch(e){notice("No se pudo compartir pantalla: "+e.message,true);}};
+$("copyGuest").onclick=async()=>{const u=new URL(location.href);u.searchParams.set("join",activeStream);u.searchParams.set("role","guest");await navigator.clipboard.writeText(u.toString());notice("Enlace de invitado copiado.");};
+$("mediaFile").onchange=e=>{const file=e.target.files[0];if(!file)return;if(mediaPreviewUrl)URL.revokeObjectURL(mediaPreviewUrl);mediaPreviewUrl=URL.createObjectURL(file);$("mediaArea").innerHTML=file.type.startsWith("video/")?`<video class="media-preview" controls src="${mediaPreviewUrl}"></video>`:`<audio controls src="${mediaPreviewUrl}"></audio>`;};
+const p=new URLSearchParams(location.search);if(p.get("join")){try{studioRole=p.get("role")==="guest"?"guest":"viewer";activeStream=p.get("join");await connect(activeStream,studioRole);notice("Te has unido al directo.");}catch(e){notice(e.message,true);}}
 }
-async function copyInvite() {
-  try {
-    await navigator.clipboard.writeText(inviteUrl());
-    setStatus("Enlace de invitado copiado. Compártelo con quien quieras invitar.");
-  } catch {
-    setStatus("No se pudo copiar automáticamente. Copia la dirección del navegador y añade ?room=NOMBRE&role=guest.", true);
-  }
-}
-$("copyInvite").addEventListener("click", copyInvite);
-$("copyInvite2").addEventListener("click", copyInvite);
-
-const params = new URLSearchParams(location.search);
-if (params.get("room")) $("room").value = params.get("room");
-if (params.get("role") === "guest") $("role").value = "guest";
-
-$("join").addEventListener("click", async () => {
-  roomName = $("room").value.trim();
-  const identity = $("identity").value.trim();
-  role = $("role").value;
-  if (!roomName || !identity) return setStatus("Escribe un nombre de sala y tu nombre.", true);
-  $("join").disabled = true;
-  setStatus("Conectando con el servidor…");
-  try {
-    const response = await fetch("/api/token", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ room: roomName, identity, role })
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "Error al solicitar acceso.");
-    room = new Room({ adaptiveStream: true, dynacast: true });
-    room.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
-      attachTrack(track, participant.identity);
-      renderSources();
-    });
-    room.on(RoomEvent.TrackUnsubscribed, (track) => {
-      track.detach().forEach(el => el.remove());
-      renderSources();
-    });
-    room.on(RoomEvent.ParticipantConnected, renderSources);
-    room.on(RoomEvent.ParticipantDisconnected, renderSources);
-    room.on(RoomEvent.Disconnected, () => setStatus("Te has desconectado."));
-    await room.connect(data.url, data.token);
-    if (role !== "viewer") {
-      localTracks = await createLocalTracks({ audio: true, video: true });
-      for (const track of localTracks) {
-        await room.localParticipant.publishTrack(track);
-        if (track.kind === Track.Kind.Video) attachTrack(track, identity);
-      }
-    }
-    $("join").textContent = "Conectado ✓";
-    setStatus(`Conectado a "${roomName}" como ${role}. Comparte el enlace para invitar participantes.`);
-    renderSources();
-  } catch (error) {
-    console.error(error);
-    setStatus(`${error.message} Comprueba que LiveKit y el servidor estén iniciados.`, true);
-    $("join").disabled = false;
-  }
-});
-
-function attachTrack(track, label) {
-  if (track.kind !== Track.Kind.Video) return;
-  const video = track.attach();
-  video.className = "video-tile";
-  video.autoplay = true;
-  video.playsInline = true;
-  const wrap = document.createElement("div");
-  wrap.className = "video-wrap";
-  wrap.append(video);
-  const caption = document.createElement("span");
-  caption.className = "video-label";
-  caption.textContent = label;
-  wrap.append(caption);
-  $("stage").querySelector(".stage-empty")?.remove();
-  $("stage").append(wrap);
-}
-function renderSources() {
-  const participants = room ? [room.localParticipant, ...room.remoteParticipants.values()] : [];
-  $("sourceCount").textContent = `${participants.length} participantes`;
-  $("sources").innerHTML = "";
-  for (const p of participants) {
-    const item = document.createElement("span");
-    item.className = "source-chip";
-    item.textContent = p.identity;
-    $("sources").append(item);
-  }
-  if (!participants.length) $("sources").innerHTML = '<span class="empty-source">Esperando fuentes…</span>';
-}
+async function watchView(roomId){if(!user)return authView("login");shell(`<main class="watch-page"><div class="eyebrow">STREAMFORGE · EN DIRECTO</div><h1 id="watchTitle">Conectando…</h1><div class="stage watch-stage" id="stage"><div class="stage-empty">Conectando al directo…</div></div><p id="notice" class="notice"></p><button class="btn subtle" data-page="home">Volver a explorar</button></main>`);try{const data=await api("/api/token",{room:roomId,role:"viewer",identity:profile?.displayName||user.email});document.querySelector("#watchTitle").textContent=data.stream.title+" · "+data.stream.ownerName;room=new Room({adaptiveStream:true,dynacast:true});room.on(RoomEvent.TrackSubscribed,(track,pub,p)=>{if(track.kind===Track.Kind.Video){const v=track.attach();v.className="video-tile";v.autoplay=true;v.playsInline=true;const w=document.createElement("div");w.className="video-wrap";w.append(v);document.querySelector("#stage .stage-empty")?.remove();document.querySelector("#stage").append(w);}});await room.connect(data.url,data.token);}catch(e){notice(e.message,true);}}
+document.addEventListener("click",async e=>{const page=e.target.closest("[data-page]")?.dataset.page;if(page){e.preventDefault();if(page==="home")homeView();else if(page==="login"||page==="register")authView(page);else if(page==="studio")studioView();else if(page==="channel")await channelView();return;}const watch=e.target.closest("[data-watch]")?.dataset.watch;if(watch){await watchView(watch);return;}if(e.target.id==="logout"){if(room)await room.disconnect();await signOut(auth);}});
+try{if(!firebaseConfig.apiKey)throw Error("Falta VITE_FIREBASE_API_KEY en las variables de entorno de Render.");const firebase=initializeApp(firebaseConfig);auth=getAuth(firebase);db=getFirestore(firebase);onAuthStateChanged(auth,async current=>{user=current;if(current){try{const snap=await getDoc(doc(db,"users",current.uid));profile=snap.exists()?snap.data():{displayName:current.displayName||current.email};}catch{profile={displayName:current.displayName||current.email};}}homeView();});}catch(e){app.innerHTML=`<main class="auth-layout"><section class="auth-card"><h1>Streamforge necesita configuración</h1><p>${esc(e.message)}</p><p>Añade la variable VITE_FIREBASE_API_KEY en Render y vuelve a desplegar.</p></section></main>`;}
