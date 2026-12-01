@@ -3,6 +3,7 @@ import express from "express";
 import cors from "cors";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import admin from "firebase-admin";
 import { AccessToken } from "livekit-server-sdk";
@@ -57,18 +58,26 @@ app.post("/api/stream/stop",requireUser,async(req,res)=>{
     res.json({ok:true});
   }catch(e){res.status(500).json({error:"No se pudo cerrar el directo."});}
 });
-app.post("/api/token",requireUser,async(req,res)=>{
+app.post("/api/token",async(req,res)=>{
   try{
+    if(!db) return res.status(503).json({error:"Firebase Admin no está configurado en Render."});
     if(!LIVEKIT_URL||!API_KEY||!API_SECRET) return res.status(503).json({error:"LiveKit no está configurado en Render."});
     const room=clean(req.body.room,100), role=req.body.role;
     if(!room||!["host","guest","viewer"].includes(role)) return res.status(400).json({error:"Sala o rol no válido."});
+    const header=req.headers.authorization||"";
+    if(header.startsWith("Bearer ")) req.user=await admin.auth().verifyIdToken(header.slice(7));
+    if(role!=="viewer"){
+      if(!req.user) return res.status(401).json({error:"Inicia sesión para participar en el directo."});
+      if(!req.user.email_verified) return res.status(403).json({error:"Verifica tu correo electrónico antes de continuar."});
+    }
     const ref=db.collection("streams").doc(room), snap=await ref.get();
     if(!snap.exists||!snap.data().live) return res.status(404).json({error:"Este directo no está activo."});
     const stream=snap.data();
     if(role==="host"&&stream.ownerId!==req.user.uid) return res.status(403).json({error:"Solo el propietario puede emitir como streamer."});
-    if(role!=="host"&&stream.ownerId===req.user.uid&&role==="guest") return res.status(400).json({error:"El propietario debe entrar como streamer."});
-    const identity=req.user.uid.slice(0,64);
-    const token=new AccessToken(API_KEY,API_SECRET,{identity,name:clean(req.body.identity,64)||req.user.name||"Usuario",ttl:"2h"});
+    if(role==="guest"&&stream.ownerId===req.user.uid) return res.status(400).json({error:"El propietario debe entrar como streamer."});
+    const identity=req.user?req.user.uid.slice(0,64):"viewer-"+randomUUID();
+    const displayName=clean(req.body.identity,64)||(req.user?.name)||"Espectador";
+    const token=new AccessToken(API_KEY,API_SECRET,{identity,name:displayName,ttl:"2h"});
     token.addGrant({roomJoin:true,room,canPublish:role==="host"||role==="guest",canSubscribe:true,canPublishData:role!=="viewer"});
     res.json({token:await token.toJwt(),url:LIVEKIT_URL,stream:{title:stream.title,ownerName:stream.ownerName,category:stream.category}});
   }catch(e){console.error("Token:",e);res.status(500).json({error:"No se pudo generar el acceso al directo."});}
