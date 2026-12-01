@@ -19,12 +19,11 @@ export function mountStudio({app,user,profile,api,onBack}) {
   }
   function renderStage(){
     stage.innerHTML="";
-    const list=sceneSources().filter(s=>s.visible);
+    const list=sceneSources().filter(s=>s.visible&&s.type!=="audio");
     if(!list.length){stage.append(node("div","obs-stage-empty","Esta escena está vacía. Añade fuentes con el botón ＋."));}
     list.forEach((s,i)=>{
       const wrap=node("div","obs-canvas-source source-"+s.type);wrap.dataset.id=s.id;
       if(s.type==="image"||s.type==="video"||s.type==="camera"||s.type==="guest"||s.type==="screen"){const media=s.element;if(media){media.classList.add("obs-media");wrap.append(media);} }
-      if(s.type==="audio"){wrap.append(node("div","obs-audio-placeholder","♫ "+s.name));}
       const label=node("span","obs-canvas-label",s.name);wrap.append(label);wrap.style.zIndex=String(i+1);stage.append(wrap);
     });
     $("obs-source-count").textContent=list.length+" visibles · "+sceneSources().length+" fuentes";
@@ -73,7 +72,7 @@ export function mountStudio({app,user,profile,api,onBack}) {
     room.on(RoomEvent.TrackSubscribed,(track,pub,p)=>{addTrackSource(track,p,pub.name||p.name||p.identity);renderParticipants();});
     room.on(RoomEvent.TrackUnsubscribed,(track)=>{const s=sources.find(x=>x.audioTrack===track||x.element===track.attachedElements?.[0]);if(s)removeSource(s.id);track.detach().forEach(x=>x.remove());renderParticipants();});
     room.on(RoomEvent.ParticipantConnected,renderParticipants);room.on(RoomEvent.ParticipantDisconnected,renderParticipants);
-    room.on(RoomEvent.LocalTrackPublished,(pub)=>{const t=pub.track;if(!t)return;const exists=sources.some(s=>s.publishedTrack===t);if(exists)return;const el=t.kind===Track.Kind.Video?t.attach():null;const s={name:t.kind===Track.Kind.Video?"Cámara local":"Micrófono local",type:t.source===Track.Source.ScreenShare?"screen":"camera",element:el,audioTrack:t.kind===Track.Kind.Audio?t:null,publishedTrack:t};if(el)el.autoplay=true;addSource(s);});
+    room.on(RoomEvent.LocalTrackPublished,(pub)=>{const t=pub.track;if(!t)return;const exists=sources.some(s=>s.publishedTrack===t);if(exists)return;const el=t.kind===Track.Kind.Video?t.attach():null;const s={name:t.kind===Track.Kind.Video?"Cámara local":"Micrófono local",type:t.kind===Track.Kind.Audio?"audio":(t.source===Track.Source.ScreenShare?"screen":"camera"),element:el,audioTrack:t.kind===Track.Kind.Audio?t:null,publishedTrack:t};if(el)el.autoplay=true;addSource(s);});
     room.on(RoomEvent.Disconnected,()=>{$("obs-connection").textContent="DESCONECTADO";});
     await room.connect(data.url,data.token);
     if(role!=="viewer"){
