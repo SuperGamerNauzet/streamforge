@@ -112,4 +112,10 @@ export function mountStudio({app,user,profile,api,onBack}) {
   $("obs-screen").onclick=async()=>{if(!room)return;try{await room.localParticipant.setScreenShareEnabled(true);say("Compartiendo pantalla.");}catch(err){say("No se pudo compartir pantalla: "+err.message,true);}};
   $("obs-invite").onclick=async()=>{const u=new URL(location.href);u.searchParams.set("join",streamRoom);u.searchParams.set("role","guest");try{await navigator.clipboard.writeText(u.toString());say("Enlace de invitado copiado.");}catch{say(u.toString());}};
   renderAll();
+  const joinParams=new URLSearchParams(location.search);
+  if(joinParams.get("join")){
+    streamRoom=joinParams.get("join");
+    const joinRole=joinParams.get("role")==="guest"?"guest":"viewer";
+    connect(streamRoom,joinRole).then(()=>say(joinRole==="guest"?"Te has unido como invitado.":"Te has unido al directo.")).catch(err=>say(err.message,true));
+  }
 }
