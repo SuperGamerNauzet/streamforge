@@ -51,7 +51,7 @@ export function mountStudio({app,user,profile,api,onBack}) {
   function renderParticipants(){
     const el=$("obs-participants");if(!room){el.textContent="Aún no hay participantes conectados.";el.className="obs-empty";return;}
     const people=[room.localParticipant,...room.remoteParticipants.values()];el.className="obs-participant-list";el.innerHTML="";
-    people.forEach(p=>{const row=node("div","obs-person");row.append(node("span","obs-person-dot"),node("span","",p.name||p.identity));const badge=node("small","",p===room.localParticipant?"TÚ":"INVITADO");row.append(badge);el.append(row);});
+    people.forEach(p=>{const row=node("div","obs-person");row.append(node("span","obs-person-dot"),node("span","",p.name||p.identity));const canPublish=p.permissions?.canPublish;const badge=node("small","",p===room.localParticipant?"TÚ":canPublish===false?"ESPECTADOR":canPublish===true?"INVITADO":"CONECTADO");row.append(badge);el.append(row);});
   }
   function renderAll(){renderScenes();renderStage();renderParticipants();}
   function switchScene(id){
@@ -70,7 +70,7 @@ export function mountStudio({app,user,profile,api,onBack}) {
   async function connect(roomId,role){
     const data=await api("/api/token",{room:roomId,role,identity:profile?.displayName||user.displayName||user.email});
     room=new Room({adaptiveStream:true,dynacast:true});
-    room.on(RoomEvent.TrackSubscribed,(track,pub,p)=>{if(role==="guest"&&pub.name==="Streamforge Scene Output")return;addTrackSource(track,p,pub.name||p.name||p.identity);renderParticipants();});
+    room.on(RoomEvent.TrackSubscribed,(track,pub,p)=>{if(role==="guest"&&(pub.trackName||pub.name)==="Streamforge Scene Output")return;addTrackSource(track,p,pub.name||p.name||p.identity);renderParticipants();});
     room.on(RoomEvent.TrackUnsubscribed,(track)=>{const s=sources.find(x=>x.audioTrack===track||x.element===track.attachedElements?.[0]);if(s)removeSource(s.id);track.detach().forEach(x=>x.remove());renderParticipants();});
     room.on(RoomEvent.ParticipantConnected,renderParticipants);room.on(RoomEvent.ParticipantDisconnected,renderParticipants);
     room.on(RoomEvent.LocalTrackPublished,(pub)=>{const t=pub.track;if(!t||t===outputTrack)return;const exists=sources.some(s=>s.publishedTrack===t);if(exists)return;const el=t.kind===Track.Kind.Video?t.attach():null;const s={name:t.kind===Track.Kind.Video?"Cámara local":"Micrófono local",type:t.kind===Track.Kind.Audio?"audio":(t.source===Track.Source.ScreenShare?"screen":"camera"),element:el,audioTrack:t.kind===Track.Kind.Audio?t:null,publishedTrack:t};if(el)el.autoplay=true;addSource(s);});
